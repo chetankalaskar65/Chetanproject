@@ -4,6 +4,7 @@ import { supabase, supabaseConfigured } from './services/supabase'
 import type { Division, Profile, Student } from './types'
 import { permissionsFor } from './utils/permissions'
 import { copyText, generateAttendance } from './utils/attendance'
+import { isWorkbookFile, loadDefaultWorkbook, parseWorkbook, saveWorkbook, type WorkbookData } from './services/workbook'
 
 type Page = 'dashboard' | 'students' | 'attendance' | 'history' | 'logs' | 'backup' | 'settings'
 
@@ -61,17 +62,7 @@ function App() {
   }
 
   if (!supabaseConfigured) {
-    return (
-      <main className="config-screen">
-        <section className="config-card">
-          <h1>K7 ITsolutions</h1>
-          <p className="owner-name">Chetan Kalaskar</p>
-          <h2>Supabase setup required</h2>
-          <p>Create a Supabase project, copy <code>.env.example</code> to <code>.env.local</code>, and set both public environment variables.</p>
-          <p>No authentication or database connection is running until the real project configuration is provided.</p>
-        </section>
-      </main>
-    )
+    return <WorkbookApp />
   }
 
   if (loading) return <main className="loading-screen"><div className="spinner" />Loading...</main>
@@ -132,6 +123,183 @@ function App() {
     </div>
   )
 
+}
+
+function WorkbookApp() {
+  const [data, setData] = useState<WorkbookData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [page, setPage] = useState<'dashboard' | 'attendance' | 'students'>('dashboard')
+
+  useEffect(() => {
+    loadDefaultWorkbook()
+      .then((loaded) => setData(loaded))
+      .catch((caught) => setError(caught instanceof Error ? caught.message : 'The workbook could not be loaded.'))
+      .finally(() => setLoading(false))
+  }, [])
+
+  async function importWorkbook(file: File) {
+    setError('')
+    if (!isWorkbookFile(file.name)) {
+      setError('Choose an .xlsm or .xlsx workbook.')
+      return
+    }
+    try {
+      const next = await parseWorkbook(await file.arrayBuffer(), file.name)
+      saveWorkbook(next)
+      setData(next)
+      setPage('attendance')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The workbook could not be imported.')
+    }
+  }
+
+  if (loading) return <main className="loading-screen"><div className="spinner" />Loading workbook...</main>
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div>
+          <strong className="brand">K7 ITsolutions</strong>
+          <span className="owner-name">Chetan Kalaskar</span>
+        </div>
+        <label className="import-button">
+          Import workbook
+          <input type="file" accept=".xlsm,.xlsx" onChange={(event) => event.target.files?.[0] && void importWorkbook(event.target.files[0])} />
+        </label>
+      </header>
+      <nav className="sidebar" aria-label="Workbook navigation">
+        <NavButton icon={<CalendarCheck />} label="Dashboard" active={page === 'dashboard'} onClick={() => setPage('dashboard')} />
+        <NavButton icon={<ClipboardList />} label="Attendance" active={page === 'attendance'} onClick={() => setPage('attendance')} />
+        <NavButton icon={<Users />} label="Students" active={page === 'students'} onClick={() => setPage('students')} />
+      </nav>
+      <main className="content">
+        {error && <div className="error" role="alert">{error}</div>}
+        {!data && <div className="error" role="alert">No workbook is loaded. Import an attendance.xlsm file.</div>}
+        {data && page === 'dashboard' && <WorkbookDashboard data={data} setPage={setPage} />}
+        {data && page === 'attendance' && <WorkbookAttendance data={data} />}
+        {data && page === 'students' && <WorkbookStudents data={data} />}
+      </main>
+    </div>
+  )
+}
+
+function WorkbookDashboard({ data, setPage }: { data: WorkbookData; setPage: (page: 'dashboard' | 'attendance' | 'students') => void }) {
+  return (
+    <section>
+      <div className="page-heading">
+        <div><p className="eyebrow">Offline workbook mode</p><h1>College Management</h1></div>
+        <span className="connection">LOCAL</span>
+      </div>
+      <p>Source: <strong>{data.sourceName}</strong></p>
+      <div className="division-grid">
+        {data.divisions.map((division) => (
+          <article className="stat-card" key={division.id}>
+            <strong>{division.code}</strong>
+            <span>{division.name}</span>
+            <b>{data.students[division.code]?.length ?? 0} students</b>
+          </article>
+        ))}
+      </div>
+      <div className="action-grid">
+        <button onClick={() => setPage('attendance')}><ClipboardList />Attendance</button>
+        <button onClick={() => setPage('students')}><Users />Students</button>
+      </div>
+    </section>
+  )
+}
+
+function WorkbookAttendance({ data }: { data: WorkbookData }) {
+  const [divisionCode, setDivisionCode] = useState(data.divisions[0]?.code ?? '')
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [presentInput, setPresentInput] = useState('')
+  const [result, setResult] = useState<ReturnType<typeof generateAttendance> | null>(null)
+  const [error, setError] = useState('')
+  const [copyStatus, setCopyStatus] = useState('')
+  const division = data.divisions.find((item) => item.code === divisionCode)
+  const students = data.students[divisionCode] ?? []
+
+  function generate() {
+    setError('')
+    setCopyStatus('')
+    if (!division) return setError('Select a division.')
+    if (!date) return setError('Select an attendance date.')
+    try {
+      setResult(generateAttendance(students, divisionCode, date, presentInput))
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Invalid attendance input.')
+    }
+  }
+
+  async function copy(label: string, text: string) {
+    try {
+      await copyText(text)
+      setCopyStatus(`${label} copied successfully.`)
+    } catch {
+      setCopyStatus(`Unable to copy ${label}.`)
+    }
+  }
+
+  return (
+    <section>
+      <div className="page-heading"><div><p className="eyebrow">Attendance</p><h1>Record Attendance</h1></div></div>
+      <div className="form-grid">
+        <label>Division
+          <select value={divisionCode} onChange={(event) => setDivisionCode(event.target.value)}>
+            {data.divisions.map((item) => <option key={item.code} value={item.code}>{item.code} - {item.name}</option>)}
+          </select>
+        </label>
+        <label>Attendance Date
+          <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+        </label>
+      </div>
+      <label className="full-label">Enter Present Students&apos; Roll Numbers
+        <input value={presentInput} onChange={(event) => setPresentInput(event.target.value)} placeholder="1,2,3,5,7,10,12" />
+      </label>
+      {error && <div className="error" role="alert">{error}</div>}
+      {copyStatus && <div className="success" role="status">{copyStatus}</div>}
+      <button onClick={generate}>GENERATE ATTENDANCE</button>
+      {result && (
+        <>
+          <div className="metric-grid">
+            <article><span>Total</span><strong>{result.total}</strong></article>
+            <article><span>Present</span><strong>{result.present}</strong></article>
+            <article><span>Absent</span><strong>{result.absent}</strong></article>
+            <article><span>Percentage</span><strong>{result.percentage}%</strong></article>
+          </div>
+          <Output title="OUTPUT 1 – ABSENT ROLL NUMBERS" value={result.absentRollNumbers.join(',') || 'None'} onCopy={() => void copy('Absent roll numbers', result.absentRollNumbers.join(',') || 'None')} />
+          <Output title="OUTPUT 2 – BINARY ATTENDANCE" value={result.binary.join('\n')} onCopy={() => void copy('Binary attendance', result.binary.join('\n'))} />
+          <Output title="OUTPUT 3 – WHATSAPP PARENT MESSAGE" value={result.whatsappMessage} onCopy={() => void copy('WhatsApp message', result.whatsappMessage)} />
+        </>
+      )}
+    </section>
+  )
+}
+
+function WorkbookStudents({ data }: { data: WorkbookData }) {
+  const [divisionCode, setDivisionCode] = useState(data.divisions[0]?.code ?? '')
+  const [search, setSearch] = useState('')
+  const rows = (data.students[divisionCode] ?? []).filter((row) =>
+    row.name.toLowerCase().includes(search.toLowerCase()) || String(row.roll_number).includes(search)
+  )
+  return (
+    <section>
+      <div className="page-heading"><div><p className="eyebrow">Workbook Students</p><h1>Students</h1></div></div>
+      <div className="form-grid">
+        <label>Division
+          <select value={divisionCode} onChange={(event) => setDivisionCode(event.target.value)}>
+            {data.divisions.map((item) => <option key={item.code} value={item.code}>{item.code} - {item.name}</option>)}
+          </select>
+        </label>
+        <label>Search
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Roll number or name" />
+        </label>
+      </div>
+      <div className="table-wrap"><table><thead><tr><th>Sequence</th><th>Roll</th><th>Name</th></tr></thead>
+        <tbody>{rows.map((row) => <tr key={row.id}><td>{row.display_sequence}</td><td>{row.roll_number}</td><td>{row.name}</td></tr>)}</tbody>
+      </table></div>
+    </section>
+  )
 }
 
 function NavButton({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active?: boolean; onClick: () => void }) {
