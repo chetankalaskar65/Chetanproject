@@ -1,0 +1,15 @@
+appId: com.k7itsolutions.college
+productName: K7 ITsolutions
+directories:
+  output: release
+files:
+  - dist/**
+  - electron/**
+  - package.json
+win:
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

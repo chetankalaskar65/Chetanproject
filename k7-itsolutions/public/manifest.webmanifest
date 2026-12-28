@@ -1,0 +1,9 @@
+{
+  "name": "K7 ITsolutions Engineering College Management",
+  "short_name": "K7 College",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "description": "Engineering college student and attendance management"
+}

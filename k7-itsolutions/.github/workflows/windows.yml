@@ -1,0 +1,30 @@
+name: Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: k7-itsolutions/package-lock.json
+      - name: Install
+        working-directory: k7-itsolutions
+        run: npm ci
+      - name: Build
+        working-directory: k7-itsolutions
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: npm run electron:build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k7-windows-installer
+          path: k7-itsolutions/release/*
